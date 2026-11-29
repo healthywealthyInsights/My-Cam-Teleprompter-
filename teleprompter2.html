@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reel Teleprompter</title>
+<style>
+:root{--bg:#f4f4f1;--panel:#fff;--ink:#16161a;--mut:#6b6b73;--line:#dcdcd6;--acc:#e5383b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e0e11;--panel:#18181c;--ink:#f2f2f0;--mut:#9a9aa3;--line:#2c2c33}}
+:root[data-theme="dark"]{--bg:#0e0e11;--panel:#18181c;--ink:#f2f2f0;--mut:#9a9aa3;--line:#2c2c33}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100%}
+.wrap{max-width:900px;margin:0 auto;padding:10px;display:grid;gap:10px}
+@media (min-width:800px){.wrap{grid-template-columns:auto 1fr;align-items:start}}
+.stage{position:relative;aspect-ratio:9/16;height:min(70vh,640px);max-width:100%;margin:0 auto;background:#000;border-radius:16px;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#cam.front{transform:scaleX(-1)}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:60px 20px 20px;color:#ddd;font-size:14px}
+#tp{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:88%;height:30%;background:rgba(0,0,0,.45);border-radius:12px;overflow:hidden;z-index:2;-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+#sc{height:100%;overflow-y:scroll;scrollbar-width:none;padding:38% 14px;color:#fff;font-size:26px;line-height:1.35;font-weight:600;text-align:center;white-space:pre-wrap;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+#sc::-webkit-scrollbar{display:none}
+#sc.mirror{transform:scaleX(-1)}
+#cd{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:120px;font-weight:700;color:#fff;background:rgba(0,0,0,.4);z-index:4}
+#rec{position:absolute;bottom:10px;left:10px;z-index:3;display:none;align-items:center;gap:6px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:4px 10px;border-radius:99px}
+#rec i{width:8px;height:8px;border-radius:50%;background:var(--acc);animation:b 1s infinite}
+@keyframes b{50%{opacity:.2}}
+.ctl{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:10px}
+textarea{width:100%;height:150px;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:10px;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:8px;flex:1;min-width:150px}
+input[type=range]{flex:1;accent-color:var(--acc)}
+button{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:10px 14px;border-radius:10px;cursor:pointer;flex:1}
+button.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+button.on{outline:2px solid var(--acc)}
+small{color:var(--mut);font-size:12px}
+</style></head><body>
+<div class="wrap">
+ <div class="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <video id="pv" playsinline controls style="display:none"></video>
+  <div id="msg">Tap “Camera on” to start your live preview.</div>
+  <div id="tp"><div id="sc"></div></div>
+  <div id="rec"><i></i><span id="t">0:00</span></div>
+  <div id="cd"></div>
+ </div>
+ <div class="ctl">
+  <textarea id="ed" placeholder="Paste or write your script here…"></textarea>
+  <div class="row"><button class="p" id="camon">Camera on</button><button id="flip">Flip camera</button></div>
+  <div class="row"><button class="p" id="play">▶ Play (Space)</button><button id="top">Restart script</button><button id="mir">Mirror text</button></div>
+  <div class="row"><label>Speed <input type="range" id="spd" min="10" max="200" value="50"></label><label>Font size <input type="range" id="sz" min="16" max="48" value="26"></label></div>
+  <div class="row"><button class="p" id="rs" disabled>● Start Recording</button><button id="rp" disabled>■ Stop Recording</button><button id="dl" disabled>Download Video</button></div>
+  <small>Recording captures only the raw camera and mic, not the script overlay.</small>
+ </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const SC=$('sc'),ED=$('ed'),cam=$('cam'),pv=$('pv');
+const DEF="Hook: Your paycheck is gone by the 15th. Here\u2019s why.\n\nMost of us work hard and still feel out of control with money.\n\nStep one: give every dollar a job the day it lands.\n\nStep two: pay yourself first, even if it\u2019s just $20.\n\nStep three: check in once a week, not once a year.\n\nControl comes first. Freedom follows.\n\nFollow for more simple money moves.";
+let running=false,pos=0,last=0,stream=null,facing='user',mr=null,chunks=[],blob=null,timer=null,counting=false;
+let txt=DEF;try{txt=localStorage.getItem('tp_script')||DEF}catch(e){}
+ED.value=txt;SC.textContent=txt;
+ED.addEventListener('input',()=>{SC.textContent=ED.value;try{localStorage.setItem('tp_script',ED.value)}catch(e){}});
+function loop(t){if(running){pos+=$('spd').value*(t-last)/1000;SC.scrollTop=pos;
+ if(SC.scrollTop+SC.clientHeight>=SC.scrollHeight-2)setRun(false)}last=t;requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+function setRun(v){running=v;if(v)pos=SC.scrollTop;$('play').textContent=v?'❚❚ Pause (Space)':'▶ Play (Space)'}
+async function countdown(){counting=true;const cd=$('cd');cd.style.display='flex';
+ for(let i=3;i>0;i--){cd.textContent=i;await new Promise(r=>setTimeout(r,1000))}
+ cd.style.display='none';counting=false}
+async function toggle(){if(counting)return;
+ if(running){setRun(false);return}
+ if(SC.scrollTop<=2){await countdown()}
+ setRun(true)}
+$('play').onclick=toggle;
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/TEXTAREA|INPUT/.test(document.activeElement.tagName)){e.preventDefault();toggle()}});
+$('top').onclick=()=>{setRun(false);pos=0;SC.scrollTop=0};
+$('sz').oninput=e=>SC.style.fontSize=e.target.value+'px';
+$('mir').onclick=e=>{SC.classList.toggle('mirror');e.target.classList.toggle('on')};
+SC.addEventListener('wheel',()=>pos=SC.scrollTop);SC.addEventListener('touchmove',()=>pos=SC.scrollTop);
+async function startCam(){
+ const m=$('msg');
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){m.style.display='flex';m.textContent='Camera access is not available here. Try opening the link in your regular browser.';return}
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1080},height:{ideal:1920}},audio:true});
+  cam.srcObject=stream;cam.classList.toggle('front',facing==='user');m.style.display='none';
+  pv.style.display='none';cam.style.display='block';$('rs').disabled=false;$('camon').textContent='Camera on \u2713'}
+ catch(err){m.style.display='flex';const n=err.name;
+  m.textContent='Camera error ('+n+'): '+(n==='NotAllowedError'?'access was blocked. Allow camera and mic in your browser, or this embedded page may not be permitted to use them.':n==='NotFoundError'?'no camera or mic found.':n==='NotReadableError'?'another app is using the camera.':(err.message||'try again.'))}}
+$('camon').onclick=startCam;
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';if(stream&&(!mr||mr.state!=='recording'))startCam()};
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+$('rs').onclick=()=>{if(!stream||(mr&&mr.state==='recording'))return;
+ chunks=[];const type=['video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
+ pv.pause();pv.style.display='none';cam.style.display='block';
+ mr=new MediaRecorder(stream,type?{mimeType:type}:undefined);
+ mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ mr.onstop=()=>{clearInterval(timer);$('rec').style.display='none';
+  blob=new Blob(chunks,{type:mr.mimeType||'video/webm'});
+  pv.src=URL.createObjectURL(blob);pv.style.display='block';cam.style.display='none';
+  $('rs').disabled=false;$('rp').disabled=true;$('dl').disabled=false};
+ mr.start();let s=0;$('t').textContent='0:00';$('rec').style.display='flex';
+ timer=setInterval(()=>$('t').textContent=fmt(++s),1000);
+ $('rs').disabled=true;$('rp').disabled=false;$('dl').disabled=true};
+$('rp').onclick=()=>{if(mr&&mr.state==='recording')mr.stop()};
+$('dl').onclick=async()=>{if(!blob)return;
+ const ext=blob.type.includes('mp4')?'mp4':'webm',f=new File([blob],'reel.'+ext,{type:blob.type});
+ try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e.name==='AbortError')return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=f.name;a.click()};
+</script></body></html>
